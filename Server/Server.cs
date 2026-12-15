@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.Serialization.Formatters.Binary;
 using System.Text;
 using CommonLibrary;
 
@@ -56,6 +58,12 @@ namespace Server
                 if (tcpSocket.Poll(100 * 1000, SelectMode.SelectRead))
                 {
                     PrihvatiKlijenta(tcpSocket);
+                }
+
+                // Da li je stigao UDP upit? (ne ceka se)
+                if (udpSocket.Poll(0, SelectMode.SelectRead))
+                {
+                    ObradiUdpUpit(udpSocket);
                 }
 
                 // Da li je pritisnut taster u konzoli servera?
@@ -155,6 +163,98 @@ namespace Server
 
         #endregion
 
+        #region UDP upiti (zadatak 3)
+
+        static void ObradiUdpUpit(Socket udpSocket)
+        {
+            byte[] buffer = new byte[Konstante.VELICINA_BAFERA];
+            EndPoint posiljaocEP = new IPEndPoint(IPAddress.Any, 0);
+
+            try
+            {
+                int brBajta = udpSocket.ReceiveFrom(buffer, ref posiljaocEP);
+                string poruka = Encoding.UTF8.GetString(buffer, 0, brBajta);
+                string[] delovi = poruka.Split(Konstante.SEPARATOR);
+
+                // Svaki upit pocinje komandom i ID-jem clana
+                int id;
+                if (delovi.Length < 2 || !int.TryParse(delovi[1], out id) || !dodeljeniId.Contains(id))
+                {
+                    Console.WriteLine($"\nUDP upit od nepoznatog clana ({posiljaocEP}): {poruka}");
+                    PosaljiUdp(udpSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nepoznat clan", posiljaocEP);
+                    return;
+                }
+
+                if (delovi[0] == Konstante.PROVERA && delovi.Length == 4)
+                {
+                    ProveriKnjigu(udpSocket, posiljaocEP, id, delovi[2], delovi[3]);
+                }
+                else if (delovi[0] == Konstante.LISTA)
+                {
+                    PosaljiListuKnjiga(udpSocket, posiljaocEP, id);
+                }
+                else
+                {
+                    PosaljiUdp(udpSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nepoznat zahtev", posiljaocEP);
+                }
+            }
+            catch (SocketException ex)
+            {
+                // Na Windowsu, ako je klijent zatvorio svoju UDP uticnicu pre nego sto je stigao
+                // odgovor, sledeci ReceiveFrom javi ConnectionReset. To nije prava greska, pa se preskace.
+                if (ex.SocketErrorCode != SocketError.ConnectionReset)
+                {
+                    Console.WriteLine($"Greska pri obradi UDP upita: {ex.Message}");
+                }
+            }
+        }
+
+        static void ProveriKnjigu(Socket udpSocket, EndPoint posiljaocEP, int id, string naslov, string autor)
+        {
+            Knjiga knjiga = PronadjiKnjigu(naslov, autor);
+            string odgovor;
+
+            if (knjiga == null)
+            {
+                odgovor = Konstante.NE_POSTOJI;
+            }
+            else if (knjiga.Kolicina > 0)
+            {
+                odgovor = $"{Konstante.DOSTUPNA}{Konstante.SEPARATOR}{knjiga.Kolicina}";
+            }
+            else
+            {
+                odgovor = Konstante.NEDOSTUPNA;
+            }
+
+            Console.WriteLine($"\nClan {id} proverava knjigu \"{naslov}\" ({autor}) -> {odgovor}");
+            PosaljiUdp(udpSocket, odgovor, posiljaocEP);
+        }
+
+        // Salje se lista objekata Knjiga (samo one sa kolicinom > 0), serijalizovana kao na vezbi 7
+        static void PosaljiListuKnjiga(Socket udpSocket, EndPoint posiljaocEP, int id)
+        {
+            List<Knjiga> dostupne = knjige.Where(k => k.Kolicina > 0).ToList();
+
+            byte[] podaci;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                BinaryFormatter bf = new BinaryFormatter();
+                bf.Serialize(ms, dostupne);
+                podaci = ms.ToArray();
+            }
+
+            udpSocket.SendTo(podaci, posiljaocEP);
+            Console.WriteLine($"\nClan {id} je zatrazio listu knjiga, poslato {dostupne.Count} knjiga ({podaci.Length} bajta).");
+        }
+
+        static void PosaljiUdp(Socket udpSocket, string poruka, EndPoint primalacEP)
+        {
+            udpSocket.SendTo(Encoding.UTF8.GetBytes(poruka), primalacEP);
+        }
+
+        #endregion
+
         #region Knjige
 
         static void DodajPocetneKnjige()
@@ -162,6 +262,7 @@ namespace Server
             knjige.Add(new Knjiga("Na Drini cuprija", "Ivo Andric", 3));
             knjige.Add(new Knjiga("Prokleta avlija", "Ivo Andric", 2));
             knjige.Add(new Knjiga("Dervis i smrt", "Mesa Selimovic", 1));
+            knjige.Add(new Knjiga("Seobe", "Milos Crnjanski", 0));   // za proveru knjige bez primeraka
         }
 
         static void DodajKnjigu()
@@ -182,6 +283,11 @@ namespace Server
             if (naslov == "" || autor == "")
             {
                 Console.WriteLine("Naslov i autor ne smeju biti prazni. Knjiga nije dodata.");
+                return;
+            }
+            if (naslov.Contains(Konstante.SEPARATOR) || autor.Contains(Konstante.SEPARATOR))
+            {
+                Console.WriteLine($"Naslov i autor ne smeju sadrzati znak '{Konstante.SEPARATOR}'. Knjiga nije dodata.");
                 return;
             }
 
@@ -208,11 +314,11 @@ namespace Server
 
         static void IspisiKnjige()
         {
-            Console.WriteLine("\n{0,-30} {1,-25} {2,8}", "Naslov", "Autor", "Kolicina");
-            Console.WriteLine(new string('-', 65));
+            Console.WriteLine("\n{0,-30} {1,-25} {2,8} {3,14}", "Naslov", "Autor", "Kolicina", "Iznajmljivanja");
+            Console.WriteLine(new string('-', 80));
             foreach (Knjiga k in knjige)
             {
-                Console.WriteLine("{0,-30} {1,-25} {2,8}", k.Naslov, k.Autor, k.Kolicina);
+                Console.WriteLine("{0,-30} {1,-25} {2,8} {3,14}", k.Naslov, k.Autor, k.Kolicina, k.BrojIznajmljivanja);
             }
         }
 
