@@ -20,6 +20,9 @@ namespace Server
         // Svi do sada dodeljeni ID-jevi (da bi bili jedinstveni)
         static HashSet<int> dodeljeniId = new HashSet<int>();
 
+        // Evidencija iznajmljenih knjiga (zadatak 4)
+        static List<Iznajmljivanje> iznajmljivanja = new List<Iznajmljivanje>();
+
         static Random random = new Random();
 
         static void Main(string[] args)
@@ -60,6 +63,9 @@ namespace Server
                     PrihvatiKlijenta(tcpSocket);
                 }
 
+                // Da li je neki prijavljeni klijent poslao TCP zahtev? (ne ceka se)
+                ObradiTcpZahteve();
+
                 // Da li je stigao UDP upit? (ne ceka se)
                 if (udpSocket.Poll(0, SelectMode.SelectRead))
                 {
@@ -80,6 +86,9 @@ namespace Server
                             break;
                         case 'K':
                             IspisiKlijente();
+                            break;
+                        case 'I':
+                            IspisiIznajmljivanja();
                             break;
                         case 'X':
                             radi = false;
@@ -122,7 +131,9 @@ namespace Server
                     return;
                 }
 
-                if (poruka != Konstante.PRIJAVA)
+                // "PRIJAVA" = nov clan, "PRIJAVA|12345" = clan koji vec ima svoj broj
+                string[] delovi = poruka.Split(Konstante.SEPARATOR);
+                if (delovi[0] != Konstante.PRIJAVA || delovi.Length > 2)
                 {
                     Console.WriteLine($"Ocekivana je prijava, a stiglo je: {poruka}");
                     TcpPoruke.Zaboravi(klijentSocket);
@@ -130,7 +141,33 @@ namespace Server
                     return;
                 }
 
-                int id = GenerisiId();
+                int id;
+                if (delovi.Length == 1)
+                {
+                    id = GenerisiId();
+                }
+                else
+                {
+                    // Prvo se obrade eventualni prekidi veza, da bi clan koji je upravo izasao
+                    // i odmah se ponovo prijavljuje bio prepoznat kao odjavljen
+                    ObradiTcpZahteve();
+
+                    string greska = null;
+                    if (!int.TryParse(delovi[1], out id) || !dodeljeniId.Contains(id))
+                        greska = "Nepoznat clanski broj";
+                    else if (klijenti.ContainsValue(id))
+                        greska = "Clan sa tim brojem je vec prijavljen";
+
+                    if (greska != null)
+                    {
+                        Console.WriteLine($"Odbijena prijava sa brojem {delovi[1]}: {greska}.");
+                        TcpPoruke.Posalji(klijentSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}{greska}");
+                        TcpPoruke.Zaboravi(klijentSocket);
+                        klijentSocket.Close();
+                        return;
+                    }
+                }
+
                 klijenti.Add(klijentSocket, id);
 
                 string odgovor = $"{Konstante.ID}{Konstante.SEPARATOR}{id}";
@@ -148,6 +185,18 @@ namespace Server
             }
         }
 
+        static void OdjaviKlijenta(Socket klijentSocket)
+        {
+            int id;
+            if (klijenti.TryGetValue(klijentSocket, out id))
+            {
+                Console.WriteLine($"\nClan {id} je prekinuo vezu.");
+                klijenti.Remove(klijentSocket);
+            }
+            TcpPoruke.Zaboravi(klijentSocket);
+            klijentSocket.Close();
+        }
+
         // Jedinstveni petocifreni broj
         static int GenerisiId()
         {
@@ -159,6 +208,103 @@ namespace Server
 
             dodeljeniId.Add(id);
             return id;
+        }
+
+        #endregion
+
+        #region TCP zahtevi (zadatak 4)
+
+        // Proverava svaku klijentsku uticnicu da li je spremna za citanje (polling bez cekanja)
+        static void ObradiTcpZahteve()
+        {
+            foreach (Socket klijentSocket in klijenti.Keys.ToList())
+            {
+                try
+                {
+                    if (!klijentSocket.Poll(0, SelectMode.SelectRead))
+                        continue;
+
+                    string poruka = TcpPoruke.Primi(klijentSocket);
+                    if (poruka == null)
+                    {
+                        OdjaviKlijenta(klijentSocket);   // klijent je zatvorio vezu
+                        continue;
+                    }
+
+                    string odgovor = ObradiTcpPoruku(klijenti[klijentSocket], poruka);
+                    TcpPoruke.Posalji(klijentSocket, odgovor);
+                }
+                catch (SocketException)
+                {
+                    OdjaviKlijenta(klijentSocket);
+                }
+            }
+        }
+
+        // Vraca odgovor koji se salje klijentu
+        static string ObradiTcpPoruku(int idUticnice, string poruka)
+        {
+            string[] delovi = poruka.Split(Konstante.SEPARATOR);
+
+            // Klijent u svakoj poruci salje svoj broj; mora se poklapati sa brojem dodeljenim ovoj vezi
+            int id;
+            if (delovi.Length < 2 || !int.TryParse(delovi[1], out id) || id != idUticnice)
+            {
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Neispravan clanski broj";
+            }
+
+            if (delovi[0] == Konstante.IZNAJMI && delovi.Length == 5)
+            {
+                return IznajmiKnjigu(id, delovi[2], delovi[3], delovi[4]);
+            }
+
+            return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nepoznat zahtev";
+        }
+
+        static string IznajmiKnjigu(int id, string naslov, string autor, string brojTekst)
+        {
+            int broj;
+            if (!int.TryParse(brojTekst, out broj) || broj <= 0)
+            {
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Broj primeraka mora biti pozitivan ceo broj";
+            }
+
+            Knjiga knjiga = PronadjiKnjigu(naslov, autor);
+            if (knjiga == null)
+            {
+                Console.WriteLine($"\nClan {id}: iznajmljivanje odbijeno, knjiga \"{naslov}\" ne postoji.");
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Knjiga ne postoji u biblioteci";
+            }
+
+            if (knjiga.Kolicina < broj)
+            {
+                Console.WriteLine($"\nClan {id}: iznajmljivanje odbijeno, trazi {broj}, dostupno {knjiga.Kolicina} ({knjiga.Naslov}).");
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nema dovoljno primeraka (dostupno: {knjiga.Kolicina})";
+            }
+
+            // Uspesno iznajmljivanje
+            knjiga.Kolicina -= broj;
+            knjiga.BrojIznajmljivanja++;   // broji se zahtev, ne broj primeraka
+
+            DateTime datumVracanja = DateTime.Today.AddDays(Konstante.ROK_VRACANJA_DANA);
+            string opis = Iznajmljivanje.OpisKnjige(knjiga.Naslov, knjiga.Autor);
+            iznajmljivanja.Add(new Iznajmljivanje(opis, id, datumVracanja, broj));
+
+            Console.WriteLine($"\nClan {id} je iznajmio {broj} x \"{opis}\", rok za vracanje: {datumVracanja.ToString(Konstante.FORMAT_DATUMA)}");
+
+            // Klijentu se vraca tacan zapis knjige i datum, da bi ih sacuvao kod sebe
+            return $"{Konstante.OK}{Konstante.SEPARATOR}{opis}{Konstante.SEPARATOR}{datumVracanja:yyyy-MM-dd}";
+        }
+
+        static void IspisiIznajmljivanja()
+        {
+            Console.WriteLine($"\nIznajmljivanja ({iznajmljivanja.Count}):");
+            Console.WriteLine("{0,-7} {1,-40} {2,9} {3,12}", "Clan", "Knjiga", "Primeraka", "Rok");
+            Console.WriteLine(new string('-', 71));
+            foreach (Iznajmljivanje i in iznajmljivanja)
+            {
+                Console.WriteLine("{0,-7} {1,-40} {2,9} {3,12}", i.Clan, i.Knjiga, i.BrojPrimeraka, i.DatumVracanja.ToString(Konstante.FORMAT_DATUMA));
+            }
         }
 
         #endregion
@@ -314,11 +460,11 @@ namespace Server
 
         static void IspisiKnjige()
         {
-            Console.WriteLine("\n{0,-30} {1,-25} {2,8} {3,14}", "Naslov", "Autor", "Kolicina", "Iznajmljivanja");
-            Console.WriteLine(new string('-', 80));
+            Console.WriteLine("\n{0,-26} {1,-20} {2,8} {3,15}", "Naslov", "Autor", "Kolicina", "Iznajmljivanja");
+            Console.WriteLine(new string('-', 72));
             foreach (Knjiga k in knjige)
             {
-                Console.WriteLine("{0,-30} {1,-25} {2,8} {3,14}", k.Naslov, k.Autor, k.Kolicina, k.BrojIznajmljivanja);
+                Console.WriteLine("{0,-26} {1,-20} {2,8} {3,15}", k.Naslov, k.Autor, k.Kolicina, k.BrojIznajmljivanja);
             }
         }
 
@@ -337,7 +483,7 @@ namespace Server
 
         static void IspisiMeni()
         {
-            Console.WriteLine("\n[D] dodaj knjigu   [L] lista knjiga   [K] prijavljeni klijenti   [X] kraj");
+            Console.WriteLine("\n[D] dodaj knjigu   [L] lista knjiga   [K] klijenti   [I] iznajmljivanja   [X] kraj");
         }
 
         // Kao na vezbi 6: prva IPv4 adresa racunara

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -16,6 +17,15 @@ namespace Klijent
 
         // Adresa serverske INFO (UDP) uticnice
         static EndPoint serverUdpEP;
+
+        // PRISTUPNA (TCP) uticnica
+        static Socket tcpSocket;
+
+        // Iznajmljene knjige ovog clana; cuvaju se i u fajlu (zadatak 4)
+        static List<Iznajmljivanje> mojeKnjige = new List<Iznajmljivanje>();
+
+        // Ako postojeci fajl nije mogao da se procita, ne sme se prepisati nepotpunom listom
+        static bool fajlNijeUcitan = false;
 
         // Ponavlja unos dok se ne unese ispravna IPv4 adresa (Enter = 127.0.0.1)
         static IPAddress UnesiAdresuServera()
@@ -44,8 +54,9 @@ namespace Klijent
             #region Povezivanje i prijava
 
             IPAddress serverIP = UnesiAdresuServera();
+            int stariId = UnesiClanskiBroj();
 
-            Socket tcpSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            tcpSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             IPEndPoint serverEP = new IPEndPoint(serverIP, Konstante.TCP_PORT);
 
             try
@@ -53,7 +64,11 @@ namespace Klijent
                 tcpSocket.Connect(serverEP);
                 Console.WriteLine($"Povezan sa serverom {serverEP}.");
 
-                TcpPoruke.Posalji(tcpSocket, Konstante.PRIJAVA);
+                // Nov clan salje "PRIJAVA", postojeci "PRIJAVA|12345"
+                string prijava = stariId == 0
+                    ? Konstante.PRIJAVA
+                    : $"{Konstante.PRIJAVA}{Konstante.SEPARATOR}{stariId}";
+                TcpPoruke.Posalji(tcpSocket, prijava);
 
                 string odgovor = TcpPoruke.Primi(tcpSocket);
                 if (odgovor == null)
@@ -63,8 +78,15 @@ namespace Klijent
                     return;
                 }
 
-                // Odgovor je oblika "ID|12345"
+                // Odgovor je oblika "ID|12345" ili "GRESKA|opis"
                 string[] delovi = odgovor.Split(Konstante.SEPARATOR);
+                if (delovi[0] == Konstante.GRESKA && delovi.Length == 2)
+                {
+                    Console.WriteLine($"Prijava odbijena: {delovi[1]}.");
+                    tcpSocket.Close();
+                    Console.ReadKey();
+                    return;
+                }
                 if (delovi.Length != 2 || delovi[0] != Konstante.ID)
                 {
                     Console.WriteLine($"Neocekivan odgovor servera: {odgovor}");
@@ -74,6 +96,8 @@ namespace Klijent
 
                 mojId = int.Parse(delovi[1]);
                 Console.WriteLine($"Uspesna prijava. Vas identifikacioni broj je {mojId}.");
+
+                UcitajMojeKnjige();
             }
             catch (SocketException ex)
             {
@@ -92,7 +116,7 @@ namespace Klijent
 
             while (true)
             {
-                Console.WriteLine("\n[1] proveri da li postoji knjiga   [2] lista dostupnih knjiga   [0] izlaz");
+                Console.WriteLine("\n[1] proveri knjigu   [2] lista dostupnih knjiga   [3] iznajmi   [4] moje knjige   [0] izlaz");
                 Console.Write("Izbor: ");
                 string izbor = (Console.ReadLine() ?? "0").Trim();
 
@@ -108,10 +132,21 @@ namespace Klijent
                         case "2":
                             PreuzmiListuKnjiga();
                             break;
+                        case "3":
+                            IznajmiKnjigu();
+                            break;
+                        case "4":
+                            IspisiMojeKnjige();
+                            break;
                         default:
                             Console.WriteLine("Nepostojeca opcija.");
                             break;
                     }
+                }
+                catch (VezaPrekinutaException)
+                {
+                    Console.WriteLine("Veza sa serverom je prekinuta. Vase iznajmljene knjige su sacuvane u fajlu.");
+                    break;
                 }
                 catch (SocketException ex)
                 {
@@ -130,8 +165,18 @@ namespace Klijent
 
             #region Zatvaranje
 
+            // Ponovni pokusaj upisa, za slucaj da neki raniji upis nije uspeo
+            if (mojeKnjige.Count > 0)
+            {
+                SacuvajMojeKnjige();
+            }
+
             Console.WriteLine("Klijent zavrsava sa radom.");
-            tcpSocket.Shutdown(SocketShutdown.Both);
+            try
+            {
+                tcpSocket.Shutdown(SocketShutdown.Both);
+            }
+            catch (SocketException) { }   // veza je mozda vec prekinuta
             tcpSocket.Close();
 
             #endregion
@@ -227,15 +272,181 @@ namespace Klijent
                 return;
             }
 
-            Console.WriteLine("\n{0,-30} {1,-25} {2}", "Naslov", "Autor", "Iznajmljivana");
-            Console.WriteLine(new string('-', 80));
+            Console.WriteLine("\n{0,-26} {1,-20} {2}", "Naslov", "Autor", "Iznajmljivana");
+            Console.WriteLine(new string('-', 72));
             foreach (Knjiga k in dostupne)
             {
                 string iznajmljivana = k.BrojIznajmljivanja > 0
-                    ? $"da, u {k.BrojIznajmljivanja} uspesnih zahteva"
+                    ? $"da (uspesnih zahteva: {k.BrojIznajmljivanja})"
                     : "ne";
-                Console.WriteLine("{0,-30} {1,-25} {2}", k.Naslov, k.Autor, iznajmljivana);
+                Console.WriteLine("{0,-26} {1,-20} {2}", k.Naslov, k.Autor, iznajmljivana);
             }
+        }
+
+        #endregion
+
+        // Postojeci clan unosi svoj broj, da bi nastavio sa svojim iznajmljenim knjigama
+        static int UnesiClanskiBroj()
+        {
+            while (true)
+            {
+                Console.Write("Vas clanski broj (Enter ako ste nov clan): ");
+                string unos = (Console.ReadLine() ?? "").Trim();
+                if (unos == "")
+                {
+                    return 0;
+                }
+
+                int id;
+                if (int.TryParse(unos, out id) && id > 0)
+                {
+                    return id;
+                }
+
+                Console.WriteLine("Clanski broj mora biti pozitivan ceo broj.");
+            }
+        }
+
+        #region Iznajmljivanje (zadatak 4)
+
+        // Kada server zatvori vezu, TcpPoruke.Primi vraca null
+        class VezaPrekinutaException : Exception { }
+
+        static string PosaljiTcpZahtev(string zahtev)
+        {
+            TcpPoruke.Posalji(tcpSocket, zahtev);
+            string odgovor = TcpPoruke.Primi(tcpSocket);
+            if (odgovor == null)
+            {
+                throw new VezaPrekinutaException();
+            }
+            return odgovor;
+        }
+
+        static void IznajmiKnjigu()
+        {
+            Console.Write("Naslov: ");
+            string naslov = (Console.ReadLine() ?? "").Trim();
+            Console.Write("Autor: ");
+            string autor = (Console.ReadLine() ?? "").Trim();
+
+            int broj;
+            Console.Write("Broj primeraka: ");
+            while (!int.TryParse(Console.ReadLine(), out broj) || broj <= 0)
+            {
+                Console.Write("Unesite pozitivan ceo broj: ");
+            }
+
+            char s = Konstante.SEPARATOR;
+            string odgovor = PosaljiTcpZahtev($"{Konstante.IZNAJMI}{s}{mojId}{s}{naslov}{s}{autor}{s}{broj}");
+
+            // Uspeh: "OK|Naslov - Autor|2026-12-29", greska: "GRESKA|opis"
+            string[] delovi = odgovor.Split(Konstante.SEPARATOR);
+            if (delovi[0] == Konstante.OK && delovi.Length == 3)
+            {
+                DateTime datumVracanja = DateTime.ParseExact(delovi[2], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                mojeKnjige.Add(new Iznajmljivanje(delovi[1], mojId, datumVracanja, broj));
+                SacuvajMojeKnjige();
+
+                Console.WriteLine($"Uspesno ste iznajmili {broj} x \"{delovi[1]}\". Rok za vracanje: {datumVracanja.ToString(Konstante.FORMAT_DATUMA)}");
+            }
+            else if (delovi[0] == Konstante.GRESKA && delovi.Length == 2)
+            {
+                Console.WriteLine($"Iznajmljivanje nije uspelo: {delovi[1]}.");
+            }
+            else
+            {
+                Console.WriteLine("Primljen je neispravan odgovor servera.");
+            }
+        }
+
+        static void IspisiMojeKnjige()
+        {
+            if (mojeKnjige.Count == 0)
+            {
+                Console.WriteLine("Nemate iznajmljenih knjiga.");
+                return;
+            }
+
+            Console.WriteLine("\n{0,-40} {1,9} {2,12}", "Knjiga", "Primeraka", "Rok");
+            Console.WriteLine(new string('-', 63));
+            foreach (Iznajmljivanje i in mojeKnjige)
+            {
+                Console.WriteLine("{0,-40} {1,9} {2,12}", i.Knjiga, i.BrojPrimeraka, i.DatumVracanja.ToString(Konstante.FORMAT_DATUMA));
+            }
+        }
+
+        // Fajl se nalazi u folderu u kom je Klijent.exe (bez obzira odakle je program pokrenut),
+        // posebno za svakog clana
+        static string PutanjaFajla()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, $"iznajmljene_{mojId}.txt");
+        }
+
+        // Svaki red fajla: Knjiga|BrojPrimeraka|DatumVracanja
+        // Vraca false ako upis nije uspeo; podaci tada ostaju u memoriji i upis se ponavlja
+        // pri sledecoj promeni i pri izlasku iz programa.
+        static bool SacuvajMojeKnjige()
+        {
+            if (fajlNijeUcitan)
+            {
+                Console.WriteLine("UPOZORENJE: postojeci fajl nije ucitan, pa se ne prepisuje. Zaduzenja su sacuvana samo u memoriji.");
+                return false;
+            }
+
+            List<string> redovi = new List<string>();
+            foreach (Iznajmljivanje i in mojeKnjige)
+            {
+                redovi.Add($"{i.Knjiga}{Konstante.SEPARATOR}{i.BrojPrimeraka}{Konstante.SEPARATOR}{i.DatumVracanja:yyyy-MM-dd}");
+            }
+
+            try
+            {
+                File.WriteAllLines(PutanjaFajla(), redovi);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Console.WriteLine($"UPOZORENJE: cuvanje u fajl nije uspelo ({ex.Message}).");
+                Console.WriteLine("Zaduzenja su zapamcena u memoriji; upis ce se ponoviti pri sledecoj promeni i pri izlasku.");
+                return false;
+            }
+        }
+
+        static void UcitajMojeKnjige()
+        {
+            mojeKnjige.Clear();
+            fajlNijeUcitan = false;
+            if (!File.Exists(PutanjaFajla()))
+            {
+                return;
+            }
+
+            string[] redoviFajla;
+            try
+            {
+                redoviFajla = File.ReadAllLines(PutanjaFajla());
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                fajlNijeUcitan = true;
+                Console.WriteLine($"UPOZORENJE: fajl sa iznajmljenim knjigama nije moguce procitati ({ex.Message}).");
+                return;
+            }
+
+            foreach (string red in redoviFajla)
+            {
+                string[] delovi = red.Split(Konstante.SEPARATOR);
+                int broj;
+                DateTime datum;
+                if (delovi.Length == 3 && int.TryParse(delovi[1], out broj) &&
+                    DateTime.TryParseExact(delovi[2], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out datum))
+                {
+                    mojeKnjige.Add(new Iznajmljivanje(delovi[0], mojId, datum, broj));
+                }
+            }
+
+            Console.WriteLine($"Ucitano iznajmljenih knjiga iz fajla: {mojeKnjige.Count}.");
         }
 
         #endregion
