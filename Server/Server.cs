@@ -212,7 +212,7 @@ namespace Server
 
         #endregion
 
-        #region TCP zahtevi (zadatak 4)
+        #region TCP zahtevi (zadaci 4 i 5)
 
         // Proverava svaku klijentsku uticnicu da li je spremna za citanje (polling bez cekanja)
         static void ObradiTcpZahteve()
@@ -258,6 +258,11 @@ namespace Server
                 return IznajmiKnjigu(id, delovi[2], delovi[3], delovi[4]);
             }
 
+            if (delovi[0] == Konstante.VRATI && delovi.Length == 4)
+            {
+                return VratiKnjigu(id, delovi[2], delovi[3]);
+            }
+
             return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nepoznat zahtev";
         }
 
@@ -294,6 +299,55 @@ namespace Server
 
             // Klijentu se vraca tacan zapis knjige i datum, da bi ih sacuvao kod sebe
             return $"{Konstante.OK}{Konstante.SEPARATOR}{opis}{Konstante.SEPARATOR}{datumVracanja:yyyy-MM-dd}";
+        }
+
+        // Zadatak 5: opis je "Naslov - Autor", isti onaj koji je server poslao pri iznajmljivanju
+        static string VratiKnjigu(int id, string opis, string brojTekst)
+        {
+            int broj;
+            if (!int.TryParse(brojTekst, out broj) || broj <= 0)
+            {
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Broj primeraka mora biti pozitivan ceo broj";
+            }
+
+            Knjiga knjiga = knjige.FirstOrDefault(k =>
+                Iznajmljivanje.OpisKnjige(k.Naslov, k.Autor).Equals(opis, StringComparison.OrdinalIgnoreCase));
+
+            // Zapisi ovog clana za ovu knjigu, od najranijeg roka
+            List<Iznajmljivanje> zapisi = iznajmljivanja
+                .Where(i => i.Clan == id && i.Knjiga.Equals(opis, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(i => i.DatumVracanja)
+                .ToList();
+            int ukupnoKodClana = zapisi.Sum(i => i.BrojPrimeraka);
+
+            if (knjiga == null || ukupnoKodClana < broj)
+            {
+                Console.WriteLine($"\nClan {id}: vracanje odbijeno, vraca {broj} x \"{opis}\", a kod sebe ima {ukupnoKodClana}.");
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nemate toliko iznajmljenih primeraka (kod vas: {ukupnoKodClana})";
+            }
+
+            // Uvecava se kolicina na stanju
+            knjiga.Kolicina += broj;
+
+            // Iz evidencije se skida dati broj primeraka, prvo sa zapisa kojima rok najranije istice
+            UmanjiZapise(zapisi, broj);
+            iznajmljivanja.RemoveAll(i => i.BrojPrimeraka == 0);
+
+            Console.WriteLine($"\nClan {id} je vratio {broj} x \"{opis}\". Na stanju sada: {knjiga.Kolicina}.");
+            return Konstante.OK;
+        }
+
+        // Skida 'broj' primeraka sa zapisa redom (zapisi su vec poredjani po roku)
+        static void UmanjiZapise(List<Iznajmljivanje> zapisi, int broj)
+        {
+            foreach (Iznajmljivanje zapis in zapisi)
+            {
+                if (broj == 0) break;
+
+                int skini = Math.Min(broj, zapis.BrojPrimeraka);
+                zapis.BrojPrimeraka -= skini;
+                broj -= skini;
+            }
         }
 
         static void IspisiIznajmljivanja()
