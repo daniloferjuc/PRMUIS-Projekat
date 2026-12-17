@@ -44,6 +44,7 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="CuvanjeStanja.cs" />
     <Compile Include="KonzolniUnos.cs" />
     <Compile Include="PodaciKlijenta.cs" />
     <Compile Include="Server.cs" />

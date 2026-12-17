@@ -32,6 +32,17 @@ namespace Server
 
         static void Main(string[] args)
         {
+            Console.WriteLine("=== SERVER BIBLIOTEKE ===");
+
+            // Zadatak 7: najpre se ucitavaju knjige, iznajmljivanja i clanovi.
+            // Ako sacuvano stanje postoji, a nije ispravno, server se ne pokrece (da ga ne bi prepisao).
+            if (!UcitajStanje())
+            {
+                Console.WriteLine("\nServer se ne pokrece. Pritisnite taster za izlaz.");
+                Console.ReadKey(true);
+                return;
+            }
+
             #region Inicijalizacija uticnica
 
             // PRISTUPNA uticnica - TCP
@@ -49,14 +60,14 @@ namespace Server
 
             IPAddress lokalnaAdresa = PronadjiLokalnuIPv4Adresu();
 
-            Console.WriteLine("=== SERVER BIBLIOTEKE ===");
-            Console.WriteLine($"PRISTUPNA uticnica (TCP): {lokalnaAdresa}:{((IPEndPoint)tcpSocket.LocalEndPoint).Port}");
+            Console.WriteLine($"\nPRISTUPNA uticnica (TCP): {lokalnaAdresa}:{((IPEndPoint)tcpSocket.LocalEndPoint).Port}");
             Console.WriteLine($"INFO uticnica (UDP):      {lokalnaAdresa}:{((IPEndPoint)udpSocket.LocalEndPoint).Port}");
             Console.WriteLine("(server slusa na svim adresama racunara, lokalno se moze koristiti i 127.0.0.1)");
 
             #endregion
 
-            DodajPocetneKnjige();
+            // Zadatak 7: posle ucitavanja se proverava koje knjige nisu vracene na vreme
+            IspisiZakasnele();
             IspisiMeni();
 
             #region Glavna petlja
@@ -114,6 +125,7 @@ namespace Server
 
             #region Zatvaranje
 
+            // Stanje se ne cuva ovde: svaka izmena je sacuvana odmah kada je napravljena (zadatak 7)
             Console.WriteLine("Server zavrsava sa radom.");
             foreach (Socket s in klijenti.Keys)
             {
@@ -279,29 +291,37 @@ namespace Server
             }
 
             int id;
+            string greska = null;
             if (delovi.Length == 1)
             {
+                // Nov clan: broj se dodeljuje tek kada je uspesno sacuvan
                 id = GenerisiId();
+                dodeljeniId.Add(id);
+                if (!SacuvajStanje())
+                {
+                    dodeljeniId.Remove(id);
+                    greska = "Server trenutno ne moze da sacuva podatke";
+                }
             }
             else
             {
-                string greska = null;
                 if (!int.TryParse(delovi[1], out id) || !dodeljeniId.Contains(id))
                     greska = "Nepoznat clanski broj";
                 else if (JePrijavljen(id))
                     greska = "Clan sa tim brojem je vec prijavljen";
+            }
 
-                if (greska != null)
-                {
-                    Console.WriteLine($"\nOdbijena prijava sa brojem {delovi[1]}: {greska}.");
-                    // Veza se zatvara tek kada klijent dobije ceo odgovor, da bi mogao da ponudi ponovni unos
-                    TcpPoruke.DodajZaSlanje(klijentSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}{greska}");
-                    if (TcpPoruke.ImaNeposlatih(klijentSocket))
-                        klijent.ZatvoriPosleSlanja = true;   // zatvara se u ObradiUticnicuKlijenta
-                    else
-                        ZatvoriVezu(klijentSocket);          // odgovor je odmah poslat u celosti
-                    return false;
-                }
+            if (greska != null)
+            {
+                string broj = delovi.Length == 2 ? delovi[1] : "(nov clan)";
+                Console.WriteLine($"\nOdbijena prijava sa brojem {broj}: {greska}.");
+                // Veza se zatvara tek kada klijent dobije ceo odgovor, da bi mogao da ponudi ponovni unos
+                TcpPoruke.DodajZaSlanje(klijentSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}{greska}");
+                if (TcpPoruke.ImaNeposlatih(klijentSocket))
+                    klijent.ZatvoriPosleSlanja = true;   // zatvara se u ObradiUticnicuKlijenta
+                else
+                    ZatvoriVezu(klijentSocket);          // odgovor je odmah poslat u celosti
+                return false;
             }
 
             klijent.Id = id;
@@ -362,7 +382,7 @@ namespace Server
             klijentSocket.Close();
         }
 
-        // Jedinstveni petocifreni broj
+        // Jedinstveni petocifreni broj (u evidenciju se dodaje tek posle uspesnog cuvanja)
         static int GenerisiId()
         {
             int id;
@@ -371,7 +391,6 @@ namespace Server
                 id = random.Next(10000, 100000);
             } while (dodeljeniId.Contains(id));
 
-            dodeljeniId.Add(id);
             return id;
         }
 
@@ -425,13 +444,20 @@ namespace Server
                 return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nema dovoljno primeraka (dostupno: {knjiga.Kolicina})";
             }
 
-            // Uspesno iznajmljivanje
+            // Uspesno iznajmljivanje. Stanje pre izmene se pamti, da bi moglo da se vrati ako cuvanje ne uspe.
+            KopijaStanja pre = NapraviKopiju();
             knjiga.Kolicina -= broj;
             knjiga.BrojIznajmljivanja++;   // broji se zahtev, ne broj primeraka
 
             DateTime datumVracanja = DateTime.Today.AddDays(Konstante.ROK_VRACANJA_DANA);
             string opis = Iznajmljivanje.OpisKnjige(knjiga.Naslov, knjiga.Autor);
             iznajmljivanja.Add(new Iznajmljivanje(opis, id, datumVracanja, broj));
+
+            if (!SacuvajStanje())
+            {
+                VratiKopiju(pre);
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}{GRESKA_CUVANJA}";
+            }
 
             Console.WriteLine($"\nClan {id} je iznajmio {broj} x \"{opis}\", rok za vracanje: {datumVracanja.ToString(Konstante.FORMAT_DATUMA)}");
 
@@ -464,12 +490,20 @@ namespace Server
                 return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nemate toliko iznajmljenih primeraka (kod vas: {ukupnoKodClana})";
             }
 
+            KopijaStanja pre = NapraviKopiju();
+
             // Uvecava se kolicina na stanju
             knjiga.Kolicina += broj;
 
             // Iz evidencije se skida dati broj primeraka, prvo sa zapisa kojima rok najranije istice
             UmanjiZapise(zapisi, broj);
             iznajmljivanja.RemoveAll(i => i.BrojPrimeraka == 0);
+
+            if (!SacuvajStanje())
+            {
+                VratiKopiju(pre);
+                return $"{Konstante.GRESKA}{Konstante.SEPARATOR}{GRESKA_CUVANJA}";
+            }
 
             Console.WriteLine($"\nClan {id} je vratio {broj} x \"{opis}\". Na stanju sada: {knjiga.Kolicina}.");
             return Konstante.OK;
@@ -491,11 +525,136 @@ namespace Server
         static void IspisiIznajmljivanja()
         {
             Console.WriteLine($"\nIznajmljivanja ({iznajmljivanja.Count}):");
-            Console.WriteLine("{0,-7} {1,-40} {2,9} {3,12}", "Clan", "Knjiga", "Primeraka", "Rok");
-            Console.WriteLine(new string('-', 71));
+            Console.WriteLine("{0,-7} {1,-34} {2,9} {3,12} {4,6}", "Clan", "Knjiga", "Primeraka", "Rok", "Kasni");
+            Console.WriteLine(new string('-', 72));
             foreach (Iznajmljivanje i in iznajmljivanja)
             {
-                Console.WriteLine("{0,-7} {1,-40} {2,9} {3,12}", i.Clan, i.Knjiga, i.BrojPrimeraka, i.DatumVracanja.ToString(Konstante.FORMAT_DATUMA));
+                int kasni = DanaKasnjenja(i);
+                Console.WriteLine("{0,-7} {1,-34} {2,9} {3,12} {4,6}", i.Clan, i.Knjiga, i.BrojPrimeraka,
+                    i.DatumVracanja.ToString(Konstante.FORMAT_DATUMA), kasni > 0 ? kasni + " d" : "-");
+            }
+        }
+
+        #endregion
+
+        #region Cuvanje stanja i zakasnele knjige (zadatak 7)
+
+        const string GRESKA_CUVANJA = "Server trenutno ne moze da sacuva izmenu, pokusajte ponovo";
+
+        // Vraca false ako sacuvano stanje postoji, a ne moze da se ucita (tada se server ne pokrece)
+        static bool UcitajStanje()
+        {
+            if (!CuvanjeStanja.PostojiFajl())
+            {
+                if (CuvanjeStanja.PostojiRezervna())
+                {
+                    // Nema glavnog fajla, a postoji rezervna kopija: ovo nije prvo pokretanje
+                    Console.WriteLine($"\nGRESKA: nedostaje fajl {CuvanjeStanja.PutanjaFajla},");
+                    Console.WriteLine($"a postoji rezervna kopija {CuvanjeStanja.PutanjaRezervne}.");
+                    Console.WriteLine("Proverite fajlove (npr. preimenujte .bak u biblioteka.txt) pa ponovo pokrenite server.");
+                    return false;
+                }
+
+                // Prvo pokretanje: krece se od pocetnih knjiga, i to se odmah cuva
+                DodajPocetneKnjige();
+                if (!SacuvajStanje())
+                {
+                    Console.WriteLine("\nGRESKA: pocetno stanje ne moze da se sacuva, server ne moze da cuva podatke.");
+                    return false;
+                }
+                Console.WriteLine($"\nPrvo pokretanje: ucitane su pocetne knjige. Stanje se cuva u {CuvanjeStanja.PutanjaFajla}");
+                return true;
+            }
+
+            try
+            {
+                CuvanjeStanja.Ucitaj(knjige, iznajmljivanja, dodeljeniId);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
+            {
+                Console.WriteLine($"\nGRESKA: sacuvano stanje ne moze da se ucita iz {CuvanjeStanja.PutanjaFajla}");
+                Console.WriteLine($"({ex.Message}).");
+                Console.WriteLine("Fajl nije menjan. Ispravite ga ili vratite rezervnu kopiju (.bak), pa ponovo pokrenite server.");
+                return false;
+            }
+
+            Console.WriteLine($"\nUcitano stanje iz {CuvanjeStanja.PutanjaFajla}");
+            Console.WriteLine($"Knjiga: {knjige.Count}, iznajmljivanja: {iznajmljivanja.Count}, clanova: {dodeljeniId.Count}.");
+            return true;
+        }
+
+        // Vraca false ako upis nije uspeo; tada pozivalac vraca stanje u memoriji na prethodno
+        static bool SacuvajStanje()
+        {
+            try
+            {
+                CuvanjeStanja.Sacuvaj(knjige, iznajmljivanja, dodeljeniId);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Console.WriteLine($"\nGRESKA: stanje nije sacuvano ({ex.Message}).");
+                return false;
+            }
+        }
+
+        // Kopija evidencija pre izmene, da bi se izmena ponistila ako cuvanje ne uspe
+        class KopijaStanja
+        {
+            public List<Knjiga> Knjige;
+            public List<Iznajmljivanje> Iznajmljivanja;
+            public List<int> Clanovi;
+        }
+
+        static KopijaStanja NapraviKopiju()
+        {
+            return new KopijaStanja
+            {
+                Knjige = knjige.Select(k => new Knjiga(k.Naslov, k.Autor, k.Kolicina) { BrojIznajmljivanja = k.BrojIznajmljivanja }).ToList(),
+                Iznajmljivanja = iznajmljivanja.Select(i => new Iznajmljivanje(i.Knjiga, i.Clan, i.DatumVracanja, i.BrojPrimeraka)).ToList(),
+                Clanovi = dodeljeniId.ToList()
+            };
+        }
+
+        static void VratiKopiju(KopijaStanja kopija)
+        {
+            knjige.Clear();
+            knjige.AddRange(kopija.Knjige);
+            iznajmljivanja.Clear();
+            iznajmljivanja.AddRange(kopija.Iznajmljivanja);
+            dodeljeniId.Clear();
+            dodeljeniId.UnionWith(kopija.Clanovi);
+        }
+
+        // Broj dana koliko se kasni sa vracanjem (0 ako rok nije prosao)
+        static int DanaKasnjenja(Iznajmljivanje i)
+        {
+            int dana = (DateTime.Today - i.DatumVracanja.Date).Days;
+            return dana > 0 ? dana : 0;
+        }
+
+        // Ispis knjiga ciji je rok za vracanje prosao i koliko se kasni
+        static void IspisiZakasnele()
+        {
+            List<Iznajmljivanje> zakasnele = iznajmljivanja
+                .Where(i => DanaKasnjenja(i) > 0)
+                .OrderByDescending(i => DanaKasnjenja(i))
+                .ToList();
+
+            if (zakasnele.Count == 0)
+            {
+                Console.WriteLine("Nema knjiga koje kasne sa vracanjem.");
+                return;
+            }
+
+            Console.WriteLine($"\n*** KNJIGE KOJE NISU VRACENE NA VREME ({zakasnele.Count}) ***");
+            Console.WriteLine("{0,-7} {1,-34} {2,9} {3,12} {4,8}", "Clan", "Knjiga", "Primeraka", "Rok", "Kasni");
+            Console.WriteLine(new string('-', 74));
+            foreach (Iznajmljivanje i in zakasnele)
+            {
+                int kasni = DanaKasnjenja(i);
+                Console.WriteLine("{0,-7} {1,-34} {2,9} {3,12} {4,8}", i.Clan, i.Knjiga, i.BrojPrimeraka,
+                    i.DatumVracanja.ToString(Konstante.FORMAT_DATUMA), kasni + (kasni % 10 == 1 && kasni % 100 != 11 ? " dan" : " dana"));
             }
         }
 
@@ -637,18 +796,26 @@ namespace Server
 
         static void DodajKnjigu(string naslov, string autor, int kolicina)
         {
+            KopijaStanja pre = NapraviKopiju();
+
             // Ako knjiga vec postoji, samo se uvecava kolicina
             Knjiga postojeca = PronadjiKnjigu(naslov, autor);
             if (postojeca != null)
-            {
                 postojeca.Kolicina += kolicina;
-                Console.WriteLine($"Knjiga vec postoji, nova kolicina je {postojeca.Kolicina}.");
-            }
             else
-            {
                 knjige.Add(new Knjiga(naslov, autor, kolicina));
-                Console.WriteLine("Knjiga je dodata.");
+
+            if (!SacuvajStanje())
+            {
+                VratiKopiju(pre);
+                Console.WriteLine("Knjiga NIJE dodata, jer izmena nije mogla da se sacuva.");
+                return;
             }
+
+            if (postojeca != null)
+                Console.WriteLine($"Knjiga vec postoji, nova kolicina je {postojeca.Kolicina}.");
+            else
+                Console.WriteLine("Knjiga je dodata.");
         }
 
         static Knjiga PronadjiKnjigu(string naslov, string autor)
