@@ -20,7 +20,7 @@ namespace CommonLibrary
             BrojPrimeraka = brojPrimeraka;
         }
 
-        // Jedinstven nacin zapisa knjige u polju Knjiga (koristi se na serveru i na klijentu)
+        // Zapis knjige: "Naslov - Autor"
         public static string OpisKnjige(string naslov, string autor)
         {
             return $"{naslov} - {autor}";

@@ -22,16 +22,16 @@ namespace Klijent
         // PRISTUPNA (TCP) uticnica
         static Socket tcpSocket;
 
-        // Iznajmljene knjige ovog clana; cuvaju se i u fajlu (zadatak 4)
+        // Iznajmljene knjige ovog clana (cuvaju se i u fajlu)
         static List<Iznajmljivanje> mojeKnjige = new List<Iznajmljivanje>();
 
-        // Ako postojeci fajl nije mogao da se procita, ne sme se prepisati nepotpunom listom
+        // Fajl nije procitan, pa se ne sme prepisati
         static bool fajlNijeUcitan = false;
 
-        // Da li u memoriji postoje promene koje nisu upisane u fajl (upis nije uspeo)
+        // Ima izmena koje nisu upisane u fajl
         static bool imaNesacuvanihIzmena = false;
 
-        // Ponavlja unos dok se ne unese ispravna IPv4 adresa (Enter = 127.0.0.1)
+        // Unos IP adrese servera (Enter = 127.0.0.1)
         static IPAddress UnesiAdresuServera()
         {
             while (true)
@@ -67,7 +67,6 @@ namespace Klijent
 
             UcitajMojeKnjige();
 
-            // Za svaki UDP upit se pravi nova uticnica (vidi PosaljiUdpUpit)
             serverUdpEP = new IPEndPoint(serverIP, Konstante.UDP_PORT);
 
             #endregion
@@ -128,8 +127,7 @@ namespace Klijent
 
             #region Zatvaranje
 
-            // Ponovni pokusaj upisa, ako neki raniji upis nije uspeo (i kada je lista prazna,
-            // npr. posle vracanja poslednje knjige)
+            // Ponovni pokusaj upisa ako raniji nije uspeo
             if (imaNesacuvanihIzmena)
             {
                 SacuvajMojeKnjige();
@@ -148,18 +146,16 @@ namespace Klijent
 
         #region UDP upiti (zadatak 3)
 
-        // Salje upit i vraca primljene bajtove odgovora.
-        // Za svaki upit se pravi nova uticnica (novi port), pa zakasneli odgovor na neki
-        // prethodni upit nikada ne moze biti procitan kao odgovor na ovaj.
+        // Za svaki upit nova uticnica, da se ne procita stari odgovor
         static byte[] PosaljiUdpUpit(string zahtev)
         {
             using (Socket udpSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             {
-                udpSocket.ReceiveTimeout = 3000;   // ako odgovor ne stigne za 3 s, upit je neuspesan
+                udpSocket.ReceiveTimeout = 3000;   // najvise 3 s cekanja
 
                 udpSocket.SendTo(Encoding.UTF8.GetBytes(zahtev), serverUdpEP);
 
-                // Najveca moguca velicina UDP poruke, jer lista knjiga moze biti velika
+                // Najveca velicina UDP poruke
                 byte[] buffer = new byte[65507];
                 EndPoint posiljaocEP = new IPEndPoint(IPAddress.Any, 0);
                 int brBajta = udpSocket.ReceiveFrom(buffer, ref posiljaocEP);
@@ -215,7 +211,7 @@ namespace Klijent
             string zahtev = $"{Konstante.LISTA}{Konstante.SEPARATOR}{mojId}";
             byte[] primljeno = PosaljiUdpUpit(zahtev);
 
-            // Server umesto liste moze poslati tekstualnu gresku (npr. nepoznat clan posle restarta servera)
+            // Umesto liste moze stici GRESKA
             string greska;
             if (JeGreska(primljeno, out greska))
             {
@@ -249,8 +245,7 @@ namespace Klijent
 
         #endregion
 
-        // Povezivanje i prijava. Ako server odbije clanski broj, broj se unosi ponovo
-        // (server tada zatvara vezu, pa se za svaki pokusaj pravi nova uticnica).
+        // Povezivanje i prijava, ponovni unos ako je broj odbijen
         static bool PoveziIPrijavi(IPAddress serverIP)
         {
             IPEndPoint serverEP = new IPEndPoint(serverIP, Konstante.TCP_PORT);
@@ -308,7 +303,7 @@ namespace Klijent
             }
         }
 
-        // Postojeci clan unosi svoj broj, da bi nastavio sa svojim iznajmljenim knjigama
+        // Clanski broj (Enter = nov clan)
         static int UnesiClanskiBroj()
         {
             while (true)
@@ -437,7 +432,7 @@ namespace Klijent
             string[] delovi = odgovor.Split(Konstante.SEPARATOR);
             if (delovi[0] == Konstante.OK)
             {
-                // Isto pravilo kao na serveru: prvo se skidaju primerci kojima rok najranije istice
+                // Prvo se skidaju zapisi sa najranijim rokom (kao na serveru)
                 int preostalo = broj;
                 foreach (Iznajmljivanje z in mojeKnjige.Where(z => z.Knjiga == opis).OrderBy(z => z.DatumVracanja).ToList())
                 {
@@ -465,16 +460,13 @@ namespace Klijent
 
         #region Cuvanje u fajl
 
-        // Fajl se nalazi u folderu u kom je Klijent.exe (bez obzira odakle je program pokrenut),
-        // posebno za svakog clana
+        // Fajl pored Klijent.exe, poseban za svakog clana
         static string PutanjaFajla()
         {
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, $"iznajmljene_{mojId}.txt");
         }
 
-        // Svaki red fajla: Knjiga|BrojPrimeraka|DatumVracanja
-        // Vraca false ako upis nije uspeo; podaci tada ostaju u memoriji i upis se ponavlja
-        // pri sledecoj promeni i pri izlasku iz programa.
+        // Red u fajlu: Knjiga|BrojPrimeraka|DatumVracanja
         static bool SacuvajMojeKnjige()
         {
             if (fajlNijeUcitan)

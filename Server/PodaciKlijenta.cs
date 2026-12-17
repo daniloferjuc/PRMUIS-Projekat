@@ -2,7 +2,7 @@ using System;
 
 namespace Server
 {
-    // Informacije koje server cuva o svakoj TCP vezi (zadatak 6)
+    // Podaci o svakom klijentu (zadatak 6)
     internal class PodaciKlijenta
     {
         public int Id { get; set; }                    // 0 dok klijent ne posalje PRIJAVA
@@ -10,7 +10,7 @@ namespace Server
         public DateTime VremePovezivanja { get; set; }
         public int BrojTcpZahteva { get; set; }        // iznajmljivanja i vracanja
         public int BrojUdpUpita { get; set; }          // provere i liste
-        public bool ZatvoriPosleSlanja { get; set; }   // odbijena prijava: veza se zatvara kada se odgovor posalje
+        public bool ZatvoriPosleSlanja { get; set; }   // zatvoriti vezu kad se posalje greska
 
         public PodaciKlijenta(string adresa)
         {

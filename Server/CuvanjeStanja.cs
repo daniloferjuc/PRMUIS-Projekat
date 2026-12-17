@@ -6,8 +6,7 @@ using CommonLibrary;
 
 namespace Server
 {
-    // Zadatak 7: celo stanje servera (knjige, iznajmljivanja, clanovi) cuva se u JEDAN
-    // tekstualni fajl pored Server.exe, pa su sve tri evidencije uvek medjusobno uskladjene.
+    // Cuvanje stanja servera u biblioteka.txt (zadatak 7)
     //
     //   [KNJIGE]
     //   Naslov|Autor|Kolicina|BrojIznajmljivanja
@@ -17,7 +16,7 @@ namespace Server
     //   12345
     //   [KRAJ]
     //
-    // [KRAJ] na kraju pokazuje da je fajl upisan do kraja.
+    // [KRAJ] znaci da je fajl upisan do kraja
     internal static class CuvanjeStanja
     {
         const string IME_FAJLA = "biblioteka.txt";
@@ -42,7 +41,7 @@ namespace Server
             return File.Exists(PutanjaFajla);
         }
 
-        // Ako glavni fajl ne postoji, a postoji rezervna kopija, stanje je nepotpuno (ne radi se o prvom pokretanju)
+        // Nema glavnog fajla, a postoji .bak
         public static bool PostojiRezervna()
         {
             return File.Exists(PutanjaRezervne);
@@ -50,8 +49,7 @@ namespace Server
 
         #region Cuvanje
 
-        // Baca IOException ili UnauthorizedAccessException ako upis ne uspe.
-        // Tada glavni fajl ostaje onakav kakav je bio pre poziva.
+        // Baca izuzetak ako upis ne uspe (glavni fajl ostaje isti)
         public static void Sacuvaj(List<Knjiga> knjige, List<Iznajmljivanje> iznajmljivanja, HashSet<int> clanovi)
         {
             List<string> linije = new List<string>();
@@ -76,11 +74,10 @@ namespace Server
 
             linije.Add(KRAJ);
 
-            // Prvo se ceo novi sadrzaj upise u privremeni fajl
+            // Upis u privremeni fajl
             File.WriteAllLines(PutanjaPrivremenog, linije);
 
-            // Zatim privremeni fajl zameni glavni. File.Replace to radi u jednom koraku,
-            // a prethodni glavni fajl sacuva kao rezervnu kopiju (.bak).
+            // Zamena glavnog fajla, stari ostaje kao .bak
             if (File.Exists(PutanjaFajla))
                 File.Replace(PutanjaPrivremenog, PutanjaFajla, PutanjaRezervne);
             else
@@ -91,9 +88,7 @@ namespace Server
 
         #region Ucitavanje
 
-        // Ucitava sve tri evidencije iz fajla. Ako fajl ne moze da se procita ili nije ispravan,
-        // baca izuzetak (IOException, UnauthorizedAccessException ili FormatException)
-        // i ne menja prosledjene liste.
+        // Ucitavanje; ako fajl nije ispravan baca izuzetak i ne menja liste
         public static void Ucitaj(List<Knjiga> knjige, List<Iznajmljivanje> iznajmljivanja, HashSet<int> clanovi)
         {
             string[] linije = File.ReadAllLines(PutanjaFajla);
@@ -175,7 +170,7 @@ namespace Server
                     throw new FormatException($"iznajmljivanje za clana {i.Clan} koji nije u sekciji {CLANOVI}");
             }
 
-            // Tek kada je ceo fajl ispravno procitan, podaci se prebacuju u evidencije servera
+            // Ceo fajl je ispravan, prebacivanje u liste servera
             knjige.AddRange(noveKnjige);
             iznajmljivanja.AddRange(novaIznajmljivanja);
             clanovi.UnionWith(noviClanovi);

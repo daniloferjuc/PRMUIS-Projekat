@@ -5,17 +5,15 @@ using System.Text;
 
 namespace CommonLibrary
 {
-    // TCP je tok bajtova: jedan Receive ne mora da primi tacno jednu poruku.
-    // Zato se svaka poruka zavrsava znakom '\n', a primljeni bajtovi se skupljaju
-    // dok poruka ne stigne cela. Visak (pocetak sledece poruke) se cuva za sledeci poziv.
+    // Svaka TCP poruka se zavrsava znakom '\n'
     public static class TcpPoruke
     {
         const byte KRAJ_PORUKE = (byte)'\n';
 
-        // Neobradjeni primljeni bajtovi, posebno za svaku uticnicu
+        // Primljeni bajtovi koji jos nisu cela poruka
         static Dictionary<Socket, List<byte>> ostaci = new Dictionary<Socket, List<byte>>();
 
-        // Bajtovi koji jos nisu poslati, posebno za svaku neblokirajucu uticnicu (zadatak 6)
+        // Neposlati bajtovi za svaku uticnicu
         static Dictionary<Socket, List<byte>> neposlato = new Dictionary<Socket, List<byte>>();
 
         // Blokirajuce slanje, koristi ga klijent
@@ -31,9 +29,7 @@ namespace CommonLibrary
             }
         }
 
-        // Za neblokirajuce uticnice (zadatak 6): poruka se dodaje u red za slanje te uticnice
-        // i odmah se salje koliko moze. Ako je bafer za slanje pun, ostatak ceka u redu,
-        // a slanje se nastavlja pozivom NastaviSlanje kada Poll javi da je uticnica spremna za pisanje.
+        // Neblokirajuce slanje: poruka ide u red i salje se koliko moze
         public static void DodajZaSlanje(Socket socket, string poruka)
         {
             List<byte> red;
@@ -46,8 +42,7 @@ namespace CommonLibrary
             NastaviSlanje(socket);
         }
 
-        // Salje sto vise bajtova iz reda, bez cekanja: pre svakog dela se pita Poll(0) da li
-        // uticnica moze da primi jos podataka. Ako ne moze, ostatak ceka sledeci prolaz petlje.
+        // Salje iz reda dok Poll javlja da moze
         public static void NastaviSlanje(Socket socket)
         {
             List<byte> red;
@@ -64,7 +59,7 @@ namespace CommonLibrary
                 }
                 catch (SocketException ex) when (ex.SocketErrorCode == SocketError.WouldBlock)
                 {
-                    return;   // bafer je pun, ostatak se salje u nekom od sledecih prolaza petlje
+                    return;   // bafer pun, nastavak kasnije
                 }
                 red.RemoveRange(0, poslato);
             }
@@ -78,10 +73,7 @@ namespace CommonLibrary
             return neposlato.ContainsKey(socket);
         }
 
-        // Za neblokirajuce uticnice (zadatak 6): poziva se tek kada Poll javi da uticnica ima podatke.
-        // Prima ono sto je stiglo (jedan Receive) i vraca sve poruke koje su sada cele.
-        // Ako poruka jos nije stigla cela, vraca praznu listu, a pocetak poruke ceka u ostatku.
-        // Vraca null ako je druga strana zatvorila vezu.
+        // Neblokirajuci prijem: vraca cele poruke, null ako je veza zatvorena
         public static List<string> PrimiDostupne(Socket socket)
         {
             List<byte> ostatak;
@@ -101,7 +93,7 @@ namespace CommonLibrary
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.WouldBlock)
             {
-                return poruke;   // nema podataka, nista se ne ceka
+                return poruke;
             }
 
             if (brBajta == 0)
@@ -125,8 +117,7 @@ namespace CommonLibrary
             return poruke;
         }
 
-        // Vraca jednu celu poruku (bez '\n'), ili null ako je druga strana zatvorila vezu.
-        // Blokirajuci prijem, koristi ga klijent.
+        // Blokirajuci prijem jedne poruke, null ako je veza zatvorena
         public static string Primi(Socket socket)
         {
             List<byte> ostatak;

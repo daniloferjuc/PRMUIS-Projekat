@@ -16,16 +16,16 @@ namespace Server
     {
         static List<Knjiga> knjige = new List<Knjiga>();
 
-        // Svaka prihvacena TCP uticnica i podaci o klijentu kome pripada (zadatak 6)
+        // Povezani klijenti: uticnica i podaci o klijentu
         static Dictionary<Socket, PodaciKlijenta> klijenti = new Dictionary<Socket, PodaciKlijenta>();
 
-        // Pauza glavne petlje kada ni na jednoj uticnici nema dogadjaja (manja potrosnja procesora)
+        // Pauza kada nema dogadjaja (ms)
         const int PAUZA_MS = 10;
 
-        // Svi do sada dodeljeni ID-jevi (da bi bili jedinstveni)
+        // Dodeljeni clanski brojevi
         static HashSet<int> dodeljeniId = new HashSet<int>();
 
-        // Evidencija iznajmljenih knjiga (zadatak 4)
+        // Iznajmljene knjige
         static List<Iznajmljivanje> iznajmljivanja = new List<Iznajmljivanje>();
 
         static Random random = new Random();
@@ -34,8 +34,7 @@ namespace Server
         {
             Console.WriteLine("=== SERVER BIBLIOTEKE ===");
 
-            // Zadatak 7: najpre se ucitavaju knjige, iznajmljivanja i clanovi.
-            // Ako sacuvano stanje postoji, a nije ispravno, server se ne pokrece (da ga ne bi prepisao).
+            // Ucitavanje sacuvanog stanja (zadatak 7)
             if (!UcitajStanje())
             {
                 Console.WriteLine("\nServer se ne pokrece. Pritisnite taster za izlaz.");
@@ -66,7 +65,7 @@ namespace Server
 
             #endregion
 
-            // Zadatak 7: posle ucitavanja se proverava koje knjige nisu vracene na vreme
+            // Knjige koje kasne (zadatak 7)
             IspisiZakasnele();
             IspisiMeni();
 
@@ -75,10 +74,8 @@ namespace Server
             bool radi = true;
             while (radi)
             {
-                // Zadatak 6, polling model (vezba 8): svaka uticnica je neblokirajuca i u svakom
-                // prolazu se pita Poll(0) da li je spremna. Poll(0) se vraca odmah, pa nijedna
-                // uticnica ne moze da zaustavi obradu ostalih.
-                bool bilo = false;   // da li se u ovom prolazu nesto desilo
+                // Polling model: svaka uticnica se proverava sa Poll(0)
+                bool bilo = false;   // da li je bilo dogadjaja
 
                 // Zahtev za novu vezu na PRISTUPNOJ uticnici
                 if (tcpSocket.Poll(0, SelectMode.SelectRead))
@@ -112,11 +109,11 @@ namespace Server
 
                 if (bilo)
                 {
-                    KonzolniUnos.PonoviPitanje();   // ako je unos u toku, pitanje se prikazuje ponovo
+                    KonzolniUnos.PonoviPitanje();
                 }
                 else
                 {
-                    // Nista se nije desilo: kratka pauza da petlja ne bi trosila procesor
+                    // Nema dogadjaja, kratka pauza
                     Thread.Sleep(PAUZA_MS);
                 }
             }
@@ -125,7 +122,6 @@ namespace Server
 
             #region Zatvaranje
 
-            // Stanje se ne cuva ovde: svaka izmena je sacuvana odmah kada je napravljena (zadatak 7)
             Console.WriteLine("Server zavrsava sa radom.");
             foreach (Socket s in klijenti.Keys)
             {
@@ -142,7 +138,7 @@ namespace Server
         // Obradjuje jedan pritisnuti taster. Vraca false kada server treba da zavrsi rad.
         static bool ObradiTaster(ConsoleKeyInfo taster)
         {
-            // Ako je u toku unos (npr. podaci o knjizi), taster pripada tom unosu
+            // Taster pripada unosu koji je u toku
             if (KonzolniUnos.Aktivan)
             {
                 if (KonzolniUnos.ObradiTaster(taster))
@@ -154,7 +150,7 @@ namespace Server
             {
                 case 'D':
                     ZapocniDodavanjeKnjige();
-                    return true;          // meni se ispisuje tek kada se unos zavrsi
+                    return true;
                 case 'P':
                     ZapocniPokretanjeKlijenata();
                     return true;
@@ -180,8 +176,7 @@ namespace Server
 
         #region Prijava klijenta
 
-        // Prihvata novu vezu. Uticnica se samo dodaje u evidenciju (jos bez ID-ja);
-        // poruka PRIJAVA se obradjuje kada stigne, kao i svaka druga, pa server ne ceka na nju.
+        // Prihvata novu vezu (ID se dodeljuje kada stigne PRIJAVA)
         static void PrihvatiKlijenta(Socket tcpSocket)
         {
             Socket klijentSocket;
@@ -213,22 +208,19 @@ namespace Server
                     return true;
                 }
 
-                // Ako klijentu nisu poslati svi odgovori, slanje se nastavlja kada uticnica moze da primi jos.
-                // Dok ima neposlatih odgovora, od tog klijenta se ne citaju novi zahtevi - tako klijent koji
-                // salje zahteve, a ne cita odgovore, zaustavlja samo sebe, a ne server i ostale klijente.
+                // Prvo se salju neposlati odgovori, pa tek onda citaju novi zahtevi
                 if (TcpPoruke.ImaNeposlatih(s))
                 {
                     if (s.Poll(0, SelectMode.SelectWrite))
                     {
                         TcpPoruke.NastaviSlanje(s);
                         if (klijenti[s].ZatvoriPosleSlanja && !TcpPoruke.ImaNeposlatih(s))
-                            ZatvoriVezu(s);   // odbijena prijava: odgovor je sada poslat ceo
+                            ZatvoriVezu(s);
                         return true;
                     }
                     return false;
                 }
 
-                // Veza koja ceka zatvaranje ne obradjuje nove zahteve
                 if (klijenti[s].ZatvoriPosleSlanja)
                 {
                     ZatvoriVezu(s);
@@ -259,7 +251,6 @@ namespace Server
                 return;
             }
 
-            // Moze da stigne i vise poruka odjednom, ili nijedna cela (tada se ceka ostatak)
             foreach (string poruka in poruke)
             {
                 PodaciKlijenta klijent = klijenti[klijentSocket];
@@ -267,13 +258,13 @@ namespace Server
                 if (!klijent.Prijavljen)
                 {
                     if (!ObradiPrijavu(klijentSocket, klijent, poruka))
-                        return;                  // prijava odbijena, veza je zatvorena
+                        return;
                 }
                 else
                 {
                     klijent.BrojTcpZahteva++;
                     string odgovor = ObradiTcpPoruku(klijent.Id, poruka);
-                    TcpPoruke.DodajZaSlanje(klijentSocket, odgovor);   // salje se odmah koliko moze, ostatak kasnije
+                    TcpPoruke.DodajZaSlanje(klijentSocket, odgovor);
                 }
             }
         }
@@ -294,7 +285,7 @@ namespace Server
             string greska = null;
             if (delovi.Length == 1)
             {
-                // Nov clan: broj se dodeljuje tek kada je uspesno sacuvan
+                // Nov clan
                 id = GenerisiId();
                 dodeljeniId.Add(id);
                 if (!SacuvajStanje())
@@ -315,19 +306,19 @@ namespace Server
             {
                 string broj = delovi.Length == 2 ? delovi[1] : "(nov clan)";
                 Console.WriteLine($"\nOdbijena prijava sa brojem {broj}: {greska}.");
-                // Veza se zatvara tek kada klijent dobije ceo odgovor, da bi mogao da ponudi ponovni unos
                 TcpPoruke.DodajZaSlanje(klijentSocket, $"{Konstante.GRESKA}{Konstante.SEPARATOR}{greska}");
                 if (TcpPoruke.ImaNeposlatih(klijentSocket))
-                    klijent.ZatvoriPosleSlanja = true;   // zatvara se u ObradiUticnicuKlijenta
+                    klijent.ZatvoriPosleSlanja = true;   // zatvara se posle slanja
                 else
-                    ZatvoriVezu(klijentSocket);          // odgovor je odmah poslat u celosti
+                    ZatvoriVezu(klijentSocket);
                 return false;
             }
 
             klijent.Id = id;
             TcpPoruke.DodajZaSlanje(klijentSocket, $"{Konstante.ID}{Konstante.SEPARATOR}{id}");
 
-            Console.WriteLine($"\nKlijent {klijent.Adresa} je prijavljen i dobio je ID {id}. (prijavljenih: {klijenti.Values.Count(k => k.Prijavljen)})");
+            string kako = delovi.Length == 1 ? $"je nov clan i dobio je ID {id}" : $"se prijavio kao clan {id}";
+            Console.WriteLine($"\nKlijent {klijent.Adresa} {kako}. (prijavljenih: {klijenti.Values.Count(k => k.Prijavljen)})");
             return true;
         }
 
@@ -339,9 +330,7 @@ namespace Server
                 if (par.Value.Id != id)
                     continue;
 
-                // Ako je clan upravo izasao i odmah se ponovo prijavljuje, moguce je da
-                // prekid stare veze jos nije obradjen. Uticnica koja je "spremna za citanje",
-                // a nema nijedan bajt, znaci da je druga strana zatvorila vezu.
+                // Stara veza koja je vec zatvorena (nema bajtova za citanje)
                 try
                 {
                     if (par.Key.Poll(0, SelectMode.SelectRead) && par.Key.Available == 0)
@@ -382,7 +371,7 @@ namespace Server
             klijentSocket.Close();
         }
 
-        // Jedinstveni petocifreni broj (u evidenciju se dodaje tek posle uspesnog cuvanja)
+        // Jedinstveni petocifreni broj
         static int GenerisiId()
         {
             int id;
@@ -403,7 +392,7 @@ namespace Server
         {
             string[] delovi = poruka.Split(Konstante.SEPARATOR);
 
-            // Klijent u svakoj poruci salje svoj broj; mora se poklapati sa brojem dodeljenim ovoj vezi
+            // Broj u poruci mora biti broj ove veze
             int id;
             if (delovi.Length < 2 || !int.TryParse(delovi[1], out id) || id != idUticnice)
             {
@@ -444,7 +433,7 @@ namespace Server
                 return $"{Konstante.GRESKA}{Konstante.SEPARATOR}Nema dovoljno primeraka (dostupno: {knjiga.Kolicina})";
             }
 
-            // Uspesno iznajmljivanje. Stanje pre izmene se pamti, da bi moglo da se vrati ako cuvanje ne uspe.
+            // Kopija stanja, za slucaj da cuvanje ne uspe
             KopijaStanja pre = NapraviKopiju();
             knjiga.Kolicina -= broj;
             knjiga.BrojIznajmljivanja++;   // broji se zahtev, ne broj primeraka
@@ -461,11 +450,10 @@ namespace Server
 
             Console.WriteLine($"\nClan {id} je iznajmio {broj} x \"{opis}\", rok za vracanje: {datumVracanja.ToString(Konstante.FORMAT_DATUMA)}");
 
-            // Klijentu se vraca tacan zapis knjige i datum, da bi ih sacuvao kod sebe
             return $"{Konstante.OK}{Konstante.SEPARATOR}{opis}{Konstante.SEPARATOR}{datumVracanja:yyyy-MM-dd}";
         }
 
-        // Zadatak 5: opis je "Naslov - Autor", isti onaj koji je server poslao pri iznajmljivanju
+        // opis je u obliku "Naslov - Autor"
         static string VratiKnjigu(int id, string opis, string brojTekst)
         {
             int broj;
@@ -492,10 +480,9 @@ namespace Server
 
             KopijaStanja pre = NapraviKopiju();
 
-            // Uvecava se kolicina na stanju
             knjiga.Kolicina += broj;
 
-            // Iz evidencije se skida dati broj primeraka, prvo sa zapisa kojima rok najranije istice
+            // Prvo se skidaju zapisi sa najranijim rokom
             UmanjiZapise(zapisi, broj);
             iznajmljivanja.RemoveAll(i => i.BrojPrimeraka == 0);
 
@@ -509,7 +496,7 @@ namespace Server
             return Konstante.OK;
         }
 
-        // Skida 'broj' primeraka sa zapisa redom (zapisi su vec poredjani po roku)
+        // Skida 'broj' primeraka redom
         static void UmanjiZapise(List<Iznajmljivanje> zapisi, int broj)
         {
             foreach (Iznajmljivanje zapis in zapisi)
@@ -541,21 +528,21 @@ namespace Server
 
         const string GRESKA_CUVANJA = "Server trenutno ne moze da sacuva izmenu, pokusajte ponovo";
 
-        // Vraca false ako sacuvano stanje postoji, a ne moze da se ucita (tada se server ne pokrece)
+        // Vraca false ako fajl postoji, a nije ispravan
         static bool UcitajStanje()
         {
             if (!CuvanjeStanja.PostojiFajl())
             {
                 if (CuvanjeStanja.PostojiRezervna())
                 {
-                    // Nema glavnog fajla, a postoji rezervna kopija: ovo nije prvo pokretanje
+                    // Postoji samo .bak, nije prvo pokretanje
                     Console.WriteLine($"\nGRESKA: nedostaje fajl {CuvanjeStanja.PutanjaFajla},");
                     Console.WriteLine($"a postoji rezervna kopija {CuvanjeStanja.PutanjaRezervne}.");
                     Console.WriteLine("Proverite fajlove (npr. preimenujte .bak u biblioteka.txt) pa ponovo pokrenite server.");
                     return false;
                 }
 
-                // Prvo pokretanje: krece se od pocetnih knjiga, i to se odmah cuva
+                // Prvo pokretanje: pocetne knjige
                 DodajPocetneKnjige();
                 if (!SacuvajStanje())
                 {
@@ -583,7 +570,7 @@ namespace Server
             return true;
         }
 
-        // Vraca false ako upis nije uspeo; tada pozivalac vraca stanje u memoriji na prethodno
+        // Vraca false ako upis nije uspeo
         static bool SacuvajStanje()
         {
             try
@@ -598,7 +585,7 @@ namespace Server
             }
         }
 
-        // Kopija evidencija pre izmene, da bi se izmena ponistila ako cuvanje ne uspe
+        // Kopija stanja pre izmene
         class KopijaStanja
         {
             public List<Knjiga> Knjige;
@@ -673,7 +660,6 @@ namespace Server
                 string poruka = Encoding.UTF8.GetString(buffer, 0, brBajta);
                 string[] delovi = poruka.Split(Konstante.SEPARATOR);
 
-                // Svaki upit pocinje komandom i ID-jem clana
                 int id;
                 if (delovi.Length < 2 || !int.TryParse(delovi[1], out id) || !dodeljeniId.Contains(id))
                 {
@@ -682,7 +668,7 @@ namespace Server
                     return;
                 }
 
-                // Upit se belezi kod clana, ako je trenutno prijavljen
+                // Brojac upita za prijavljenog clana
                 PodaciKlijenta klijent = klijenti.Values.FirstOrDefault(k => k.Id == id);
                 if (klijent != null)
                     klijent.BrojUdpUpita++;
@@ -702,8 +688,7 @@ namespace Server
             }
             catch (SocketException ex)
             {
-                // Na Windowsu, ako je klijent zatvorio svoju UDP uticnicu pre nego sto je stigao
-                // odgovor, sledeci ReceiveFrom javi ConnectionReset. To nije prava greska, pa se preskace.
+                // Windows javlja ConnectionReset ako je klijent vec zatvorio uticnicu
                 if (ex.SocketErrorCode != SocketError.ConnectionReset)
                 {
                     Console.WriteLine($"Greska pri obradi UDP upita: {ex.Message}");
@@ -733,7 +718,7 @@ namespace Server
             PosaljiUdp(udpSocket, odgovor, posiljaocEP);
         }
 
-        // Salje se lista objekata Knjiga (samo one sa kolicinom > 0), serijalizovana kao na vezbi 7
+        // Lista dostupnih knjiga, serijalizovana (BinaryFormatter)
         static void PosaljiListuKnjiga(Socket udpSocket, EndPoint posiljaocEP, int id)
         {
             List<Knjiga> dostupne = knjige.Where(k => k.Kolicina > 0).ToList();
@@ -767,7 +752,6 @@ namespace Server
             knjige.Add(new Knjiga("Seobe", "Milos Crnjanski", 0));   // za proveru knjige bez primeraka
         }
 
-        // Unos se zapocinje ovde, a knjiga se dodaje tek kada su sva polja popunjena (DodajKnjigu)
         static void ZapocniDodavanjeKnjige()
         {
             Console.WriteLine("\n--- Dodavanje knjige ---");
@@ -856,8 +840,7 @@ namespace Server
             Console.WriteLine("\n[D] dodaj knjigu  [L] knjige  [K] klijenti  [I] iznajmljivanja  [P] pokreni klijente  [X] kraj");
         }
 
-        // Kao na vezbi 9: programsko pokretanje vise klijenata (klasa Process).
-        // Klijent.exe se trazi u izlaznom folderu projekta Klijent (ista konfiguracija, npr. Debug).
+        // Pokretanje vise klijenata (Process, vezba 9)
         static void ZapocniPokretanjeKlijenata()
         {
             Console.WriteLine("\n--- Pokretanje klijenata ---");
@@ -907,7 +890,7 @@ namespace Server
             }
         }
 
-        // Kao na vezbi 6: prva IPv4 adresa racunara
+        // Prva IPv4 adresa racunara
         static IPAddress PronadjiLokalnuIPv4Adresu()
         {
             IPAddress[] adrese = Dns.GetHostAddresses(Dns.GetHostName());

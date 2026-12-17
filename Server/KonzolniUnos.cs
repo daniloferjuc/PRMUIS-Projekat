@@ -4,10 +4,7 @@ using System.Text;
 
 namespace Server
 {
-    // Unos sa konzole servera taster po taster (zadatak 6).
-    // Console.ReadLine bi zaustavio glavnu petlju dok se unos ne zavrsi, pa za to vreme
-    // server ne bi obradjivao klijente. Ovde glavna petlja preuzima samo tastere koji su
-    // vec pritisnuti (Console.KeyAvailable), a odgovori se skupljaju dok se ne popune sva polja.
+    // Unos sa konzole taster po taster, da ne blokira glavnu petlju
     internal static class KonzolniUnos
     {
         // Provera odgovora: vraca opis greske, ili null ako je odgovor ispravan
@@ -25,7 +22,7 @@ namespace Server
             get { return pitanja != null; }
         }
 
-        // Zapocinje unos. Kada se odgovori na sva pitanja, poziva se posleUnosa (iz glavne petlje).
+        // Zapocinje unos, posleUnosa se poziva kad su sva polja popunjena
         public static void Zapocni(List<string> novaPitanja, List<Provera> noveProvere, Action<List<string>> akcija)
         {
             pitanja = novaPitanja;
@@ -95,7 +92,7 @@ namespace Server
             return true;
         }
 
-        // Ako je server u medjuvremenu nesto ispisao, ponovo se prikazuje pitanje i do sada uneti tekst
+        // Ponovo ispisuje pitanje i do sada uneti tekst
         public static void PonoviPitanje()
         {
             if (!Aktivan) return;
